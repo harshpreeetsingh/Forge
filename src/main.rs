@@ -11,11 +11,11 @@ fn main() -> Result<()> {
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 fn rate(n: u64, ns: u64) -> Result<f64> {
-    ensure!(ns != 0, "no generation time");
+    ensure!(n > 0 && ns != 0, "no generation time");
     Ok(n as f64 * 1e9 / ns as f64)
 }
 fn run(a: &[String]) -> Result<()> {
-    if a[0] == "list" {
+    if a[0] == "list" && a.len() == 1 {
         let r: Value = ureq::get("http://127.0.0.1:11434/api/tags")
             .timeout(Duration::from_secs(10))
             .call()?
@@ -63,4 +63,9 @@ fn run(a: &[String]) -> Result<()> {
 fn throughput() {
     assert_eq!(rate(5, 500000000).unwrap(), 10.);
     assert!(rate(1, 0).is_err())
+}
+
+#[test]
+fn missing_tokens() {
+    assert!(rate(0, 10).is_err());
 }
