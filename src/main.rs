@@ -14,6 +14,18 @@ fn rate(n: u64, ns: u64) -> Result<f64> {
     ensure!(n > 0 && ns != 0, "no generation time");
     Ok(n as f64 * 1e9 / ns as f64)
 }
+fn completion(v: &Value) -> Result<&'static str> {
+    ensure!(
+        v["error"].is_null() && v["done"] == true,
+        "generation failed or incomplete"
+    );
+    ensure!(v["response"].is_string(), "missing generated response");
+    Ok(if v["done_reason"] == "length" {
+        "   [output truncated]"
+    } else {
+        ""
+    })
+}
 fn run(a: &[String]) -> Result<()> {
     if a[0] == "list" && a.len() == 1 {
         let r: Value = ureq::get("http://127.0.0.1:11434/api/tags")
@@ -40,11 +52,12 @@ fn run(a: &[String]) -> Result<()> {
     for i in 1..=n {
         let t = Instant::now();
         let v:Value=ureq::post("http://127.0.0.1:11434/api/generate").timeout(Duration::from_secs(180)).send_json(json!({"model":a[1],"prompt":a[3],"stream":false,"options":{"num_predict":128,"temperature":0}}))?.into_json()?;
+        let status = completion(&v)?;
         let field = |k: &str| v[k].as_u64().ok_or(anyhow::anyhow!("missing {k}"));
         let speed = rate(field("eval_count")?, field("eval_duration")?)?;
         speeds.push(speed);
         println!(
-            " {i:02}   {speed:.1} tok/s   {} ms load   {} ms total",
+            " {i:02}   {speed:.1} tok/s   {} ms load   {} ms total{status}",
             field("load_duration")? / 1000000,
             t.elapsed().as_millis()
         );
@@ -68,4 +81,16 @@ fn throughput() {
 #[test]
 fn missing_tokens() {
     assert!(rate(0, 10).is_err());
+}
+
+#[test]
+fn separates_capped_from_incomplete_runs() {
+    let mut v = json!({"done":true,"response":"ok","done_reason":"stop"});
+    assert_eq!(completion(&v).unwrap(), "");
+    v["done_reason"] = json!("length");
+    assert!(completion(&v).unwrap().contains("truncated"));
+    v["done"] = json!(false);
+    assert!(completion(&v).is_err());
+    assert!(completion(&json!({"done":true})).is_err());
+    assert!(completion(&json!({"done":true,"response":"","error":"failed"})).is_err());
 }
